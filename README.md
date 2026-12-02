@@ -31,7 +31,8 @@ novas oportunidades aos livros que estão parados.
 |---|---|
 | **MongoDB Atlas** | Banco principal: usuários, livros, interesses embutidos e consultas de agregação. |
 | **Redis Cloud** | Cache de sessão, limite de tentativas de login e estruturas probabilísticas (Bloom Filter, HyperLogLog, Count-Min Sketch, Top-K). |
-| **Python 3.9+** | Scripts de criação do banco, execução de pipelines e demonstração do Redis (`pymongo`, `redis`, `python-dotenv`). |
+| **Neo4j Aura** | Grafo das relações entre usuários e livros (anúncios e interesses), alimentado a partir do MongoDB. |
+| **Python 3.9+** | Scripts de criação do banco, execução de pipelines, demonstração do Redis e criação do grafo (`pymongo`, `redis`, `neo4j`, `python-dotenv`). |
 
 ## 2. Banco de dados (MongoDB Atlas)
 
@@ -161,7 +162,61 @@ de apoio ao MongoDB. Cada estrutura resolve um problema diferente:
 | `chaves_redis.png` | Chaves criadas, vistas no Redis Insight. |
 | `comandos_cli.png` | Comandos `BF.INFO`, `CMS.INFO`, `CMS.QUERY`, `TOPK.LIST` e `TTL` no CLI. |
 
-## 4. Como executar
+## 4. Neo4j (grafo)
+
+O grafo representa as **relações entre usuários e livros** do TrocaPágina.
+O MongoDB continua sendo a fonte da verdade: o script `scripts/neo4j_grafo.py`
+lê os dados de lá e monta o grafo no Neo4j Aura.
+
+### Modelo
+
+| Vértice | Propriedades |
+|---|---|
+| `Usuario` | nome, email, cidade |
+| `Livro` | titulo, autor, genero, ano, estado, status |
+
+| Relacionamento | Significado | Propriedades |
+|---|---|---|
+| `(Usuario)-[:ANUNCIOU]->(Livro)` | usuário é o dono do livro | |
+| `(Usuario)-[:TEM_INTERESSE_EM]->(Livro)` | usuário demonstrou interesse | modalidade, status, mensagem, dataCriacao |
+
+### Como o MongoDB alimenta o grafo
+
+| No MongoDB | No Neo4j |
+|---|---|
+| documento em `usuarios` | vértice `Usuario` |
+| documento em `livros` | vértice `Livro` |
+| `livros.proprietarioId` | relacionamento `ANUNCIOU` |
+| cada item de `usuarios.interesses[]` | relacionamento `TEM_INTERESSE_EM` |
+
+O script usa `MERGE`, então pode ser executado várias vezes sem duplicar
+vértices ou relacionamentos.
+
+### Como executar
+
+1. Crie uma instância gratuita no [Neo4j Aura](https://console.neo4j.io) e
+   guarde as credenciais mostradas na criação.
+2. Copie `NEO4J_URI`, `NEO4J_USERNAME`, `NEO4J_PASSWORD` e `NEO4J_DATABASE` do arquivo baixado do Aura para o `.env`.
+3. Garanta que o MongoDB já foi populado (`python scripts/criar_banco.py`).
+4. Execute:
+
+```bash
+pip install -r requirements.txt
+python scripts/neo4j_grafo.py            # cria/atualiza o grafo
+python scripts/neo4j_grafo.py --reset    # apaga o grafo e recria do zero
+```
+
+5. Para ver o grafo, abra a aba **Query** do Aura e execute
+   `MATCH (n)-[r]->(m) RETURN n, r, m;`.
+
+### Evidências
+
+`prints/neo4j/` contém o print do grafo desenhado no Neo4j Aura.
+
+> ⚠️ `--reset` **apaga todos os vértices** da instância Neo4j. Use uma
+> instância só para este projeto.
+
+## 5. Como executar
 
 Pré-requisitos:
 
@@ -169,7 +224,8 @@ Pré-requisitos:
 - um cluster no [MongoDB Atlas](https://www.mongodb.com/atlas) (o IP da sua
   máquina precisa estar liberado em *Network Access*);
 - um banco no [Redis Cloud](https://redis.io/cloud/) com os módulos de
-  probabilísticas (Bloom, Count-Min Sketch, Top-K) habilitados.
+  probabilísticas (Bloom, Count-Min Sketch, Top-K) habilitados;
+- uma instância gratuita no [Neo4j Aura](https://console.neo4j.io).
 
 ```bash
 # 1. Instalar dependências
@@ -177,7 +233,7 @@ pip install -r requirements.txt
 
 # 2. Configurar as conexões (NÃO versione o arquivo .env)
 cp .env.example .env
-#    edite o .env com a URI do MongoDB e os dados do Redis
+#    edite o .env com a URI do MongoDB, os dados do Redis e os do Neo4j
 
 # 3. Criar o banco, as coleções, os índices e os documentos de exemplo
 python scripts/criar_banco.py
@@ -190,6 +246,10 @@ python scripts/executar_pipelines.py
 
 # 5. Demonstração do Redis
 python scripts/redis_cache.py
+
+# 6. Criar o grafo no Neo4j a partir do MongoDB
+python scripts/neo4j_grafo.py            # cria/atualiza o grafo
+python scripts/neo4j_grafo.py --reset    # apaga o grafo e recria do zero
 ```
 
 No Windows, use `py` no lugar de `python` se necessário.
@@ -203,6 +263,10 @@ No Windows, use `py` no lugar de `python` se necessário.
 | `REDIS_PORT` | Porta do banco. |
 | `REDIS_USERNAME` | Usuário (normalmente `default`). |
 | `REDIS_PASSWORD` | Senha do banco. |
+| `NEO4J_URI` | URI da instância no Neo4j Aura (`neo4j+s://...`). |
+| `NEO4J_USERNAME` | Usuário da instância (no Aura, é o ID da instância, não `neo4j`). |
+| `NEO4J_PASSWORD` | Senha da instância, mostrada uma única vez na criação. |
+| `NEO4J_DATABASE` | Nome do banco da instância (no Aura, igual ao ID da instância). |
 
 **Sobre o `criar_banco.py`:**
 
@@ -213,32 +277,33 @@ No Windows, use `py` no lugar de `python` se necessário.
 - `--reset` **apaga** as coleções `usuarios` e `livros` (e a coleção antiga
   `interesses`, de uma versão anterior do projeto, se existir).
 
-## 5. Estrutura do repositório
+## 6. Estrutura do repositório
 
 ```
 trocapagina/
-├── README.md                      # descrição do sistema, banco e Redis
+├── README.md                      # descrição do sistema, banco, Redis e Neo4j
 ├── requirements.txt               # dependências Python
 ├── .env.example                   # modelo do arquivo de configuração
 ├── .gitignore                     # ignora o .env (credenciais)
 ├── scripts/
 │   ├── criar_banco.py             # cria banco, coleções, índices e exemplos (MongoDB)
 │   ├── executar_pipelines.py      # executa os pipelines de agregação (MongoDB)
-│   └── redis_cache.py             # demonstração de cache e estruturas do Redis
+│   ├── redis_cache.py             # demonstração de cache e estruturas do Redis
+│   └── neo4j_grafo.py             # cria o grafo no Neo4j a partir do MongoDB
 ├── pipelines/
 │   ├── catalogo_filtros.json      # livros para troca na cidade do dono
 │   └── livros_parados.json        # livros disponíveis sem nenhum interesse
 └── prints/
-    └── redis/                     # evidências da execução no Redis Cloud
+    ├── redis/                     # evidências da execução no Redis Cloud
+    └── neo4j/                     # evidência do grafo no Neo4j Aura
 ```
 
-## 6. Segurança
+## 7. Segurança
 
-As credenciais (URI do MongoDB e senha do Redis) ficam **apenas** no arquivo
+As credenciais (URI do MongoDB, senha do Redis e senha do Neo4j) ficam **apenas** no arquivo
 `.env`, que está no `.gitignore`. Nunca coloque senhas diretamente no código,
 em commits ou em arquivos compactados que serão compartilhados. Se uma
-credencial for exposta, troque-a imediatamente no painel do Atlas ou do Redis
-Cloud.
+credencial for exposta, troque-a imediatamente no painel do Atlas, do Redis
+Cloud ou do Neo4j Aura.
 
 Todos os dados de exemplo são fictícios.
-```
